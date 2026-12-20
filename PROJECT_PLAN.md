@@ -4,7 +4,7 @@
 
 ## Product goal
 
-MarketLens is planned as a private Telegram company-research bot for Nebius Group (NBIS), IREN (IREN), and AST SpaceMobile (ASTS). The first product slice is on-demand, filing-grounded Q&A in Telegram. Scheduled monitoring of news or other new events and source-linked alerts are deferred to a later stage; experimental forecasts come later still.
+MarketLens is being built as a private Telegram research assistant for public companies. The initial pilot covers Nebius Group (NBIS), IREN (IREN), and AST SpaceMobile (ASTS), with support for additional companies planned as the filing library expands. The first product slice is on-demand, filing-grounded Q&A in Telegram. Scheduled monitoring of news or other new events and source-linked alerts are deferred to a later stage; experimental forecasts come later still.
 
 Forecasts are uncertain estimates. Each forecast should show its horizon, evidence, assumptions, and data cutoff.
 
@@ -15,6 +15,9 @@ Forecasts are uncertain estimates. Each forecast should show its horizon, eviden
 3. **Later — expected price movement:** Add an experimental forecast only after source, label, and backtest gates are met. Show the expected percentage move, likelihood of an upward move, an uncertainty range, key evidence, forecast horizon, and information cutoff. Never imply certainty when the historical evidence is weak.
 
 ## Initial companies and source coverage
+
+These three companies are the starting pilot. Additional companies will need
+their own source coverage and evidence checks before they can be supported.
 
 - **Nebius Group (NBIS):** SEC 20-F annual reports and 6-K interim reports.
 - **IREN (IREN):** Historical 20-F/6-K filings and amendments, followed by 10-K/10-Q/8-K reporting as issuer status changed. Preserve IFRS versus US GAAP and original versus revised figures; resolve coverage from actual submissions.
