@@ -5,6 +5,23 @@
 .env
 .env.*
 !.env.example
+sec-user-agent.txt
+
+# Local runtime state, databases and logs
+/.marketlens-local/
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
+*.sqlite3-wal
+*.sqlite3-shm
+*.sqlite3-journal
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.log
 
 # Python environments and caches
 .venv/
@@ -12,11 +29,15 @@ venv/
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.ruff_cache/
 
 # Common build outputs
 node_modules/
 dist/
 build/
+
+# Generated workflow and progress exports
+/output/
 
 # Local Codex settings and plugin checkout
 .codex/config.toml
@@ -28,9 +49,6 @@ evaluation/filing_corpus/local/
 
 # Personal learning notes stay in this checkout
 .agents/skills/marketlens-learning-log/
-
-# Local Step 4 architecture and review drafts
-.marketlens-local/step4-design/
 
 # Private project study notes stay local and out of Git
 .codex/marketlens-study-guide.md

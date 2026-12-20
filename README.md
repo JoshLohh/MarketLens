@@ -10,6 +10,406 @@ The evaluation and source-audit milestone is complete. The local Telegram Q&A pr
 
 The development results support the private Telegram prototype, with remaining answer-validation failures handled explicitly. This is not a production-readiness or general accuracy claim. Scheduled news/event monitoring, alerts, new-company ingestion, and forecasting are deferred. The selected local vector database is Weaviate; the prototype retains the evaluated application-side lexical/dense fusion. The existing local encoder and cache remain fixed pilot inputs.
 
+Implementation of a separate newer-filings library has begun in
+`marketlens_ingest/`. Its current offline foundation creates source/version
+identities, derives passages, plans SEC URLs, parses supplied recent SEC
+submissions metadata as unverified discovery leads, and identifies embedding windows.
+It can retain supplied metadata and selected primary-document bytes as a
+recheckable local intake. A separate encoding helper can call the supplied
+local encoder for cache-missing windows. A supervised synthetic run of the
+cached encoder completed with 12 windows, verified cache reuse and about 504 MiB
+worker peak RSS. That small sample does not establish real-filing capacity.
+A bounded SEC transport can fetch only a caller-supplied list of structured
+requests when explicitly invoked; its software checks use mocked responses.
+Two separately approved manual requests have now saved one IREN submissions
+snapshot and one selected primary HTML filing locally. No CLI executes those
+requests yet. Local release records
+and selection are available as Python helpers; newer-filings service publication
+and Telegram integration remain unfinished.
+An in-memory draft records source observations and passage/window hashes; it
+can be staged in a separate private directory and rechecked against supplied
+bytes and the window plan, but cannot be activated. Experimental extractors
+record table/row/cell and XBRL context/unit candidates without validating
+visibility, financial facts,
+periods or citations. A separate helper can link matching context/unit IDs
+within one document, but those links are not verified financial facts. A
+strict XML helper can check a limited set of company identifiers, periods and
+units; it does not establish that a reported number is correct. A
+collection planner can compare a supplied snapshot against cached vectors; it
+does not itself contact Weaviate or make a release ready. A separate read-only
+adapter can request a local operational collection snapshot when invoked; it
+can also request scoped vector candidates, but cannot create a collection or
+write vectors. The draft index checks those candidates against the local plan;
+it is not connected to the bot.
+The fixed pilot continues to be the only runtime corpus.
+Each batch accepts at most three supplied records. An offline helper can combine
+verified batches into a larger draft, subject to an 18 MB combined raw-byte
+limit. A private staging helper can save and reload that draft. An offline
+bridge can run keyword search or a local hybrid reference over explicitly selected
+source versions. The hybrid reference uses supplied vectors and a supplied
+collection snapshot; it does not query Weaviate. A separate local lifecycle can
+seal and select one staged draft, while keeping answer permission false.
+Another draft-only helper can use a supplied read-only Weaviate reader for the
+same selection; it has not been checked against the running service.
+Offline draft-only keyword and dense-reference searches can return source-linked
+evidence leads from supplied documents and vectors; they are not connected to
+Telegram or answer generation. A draft hybrid ranker can combine keyword leads
+with verified read-only Weaviate candidates. A minimal draft evidence envelope
+checks source metadata and exact quotes, but table-aware packing and answer
+validation are not implemented.
+
+To print an example SEC metadata plan without a network request or filing
+download, use:
+
+```bash
+python3 -m marketlens_ingest plan-discovery --ticker IREN --form 10-K \
+  --from-date 2025-01-01 --to-date 2025-12-31
+```
+
+The command does not authorize or execute collection. The transport has offline
+URL, deadline, retry and byte-limit checks. One metadata and one HTML acquisition
+have succeeded under a tightened one-attempt profile; broader live compatibility
+and real-filing resource checks remain unverified.
+
+**Stage 1 — software rules and local resource measurement:** to repeat the
+synthetic-only encoder check using the existing pinned environment:
+
+```bash
+python3 -m marketlens_ingest resource-check \
+  --python evaluation/filing_corpus/local/retrieval_experiments/hybrid-dev-v1/venv/bin/python
+```
+
+This loads the cached model without downloading it, uses temporary synthetic
+vectors, and makes no SEC, Weaviate or paid API request. Defaults: 120 seconds
+wall time, 60 seconds worker CPU, a sampled 2 GiB worker RSS threshold, a sampled
+10 MB temporary-file threshold, a 5 MB logical cache cap and at most 64 windows.
+Process-memory measurement must be available; the supervisor stops if it is
+not. RSS/directory sampling can miss short spikes. The command reports JSON
+and removes temporary files. It does not assess retrieval or answer quality.
+
+### Local release selection
+
+`marketlens_ingest/lifecycle.py` adds Python helpers for one staged draft of
+one to three supplied source records. `publish_release()` rechecks the retained
+HTML, source observations, passages/windows, encoder identity, cached vectors
+and every member of a supplied collection snapshot. It seals a hash-named JSON
+record in `releases/` without selecting it. `verify_release()` repeats those
+checks. `select_release()` explicitly updates one `active.json` containing both
+active and previous release hashes; `read_selected_release()` rechecks the
+active target, and `rollback_release()` rechecks only the retained immediate
+previous target before switching back. All five require supplied source/cache/
+snapshot inputs and a logical draft-byte limit. No function grants answer permission.
+
+Publication and selection share the staging lock. Metadata is never overwritten
+by the API. Files are flushed before publication; the pointer is replaced
+atomically and its directory is flushed. `SelectionUncertainError` means the
+pointer is visible but durability was not confirmed: reread it with inputs for
+the visible active release, then explicitly reselect that ID to retry the
+directory flush. Do not assume the old pointer survived. Missing/corrupt state
+is refused rather than reset; retained data is never deleted automatically.
+
+Use existing private, owned directories with absolute paths containing no
+symlink components (including ancestor aliases). The lifecycle also rejects
+hard-linked/non-private files, unexpected staged files, invalid hashes, and
+paths overlapping the fixed pilot. It opens files relative to pinned directory
+handles. Hashes detect inconsistent contents; they do not authenticate against
+an owner rewriting the entire store. Up to 128 release records or interrupted
+record temporaries, each at most 8 MB, may be retained; this is a logical bound,
+not a filesystem quota. Combined-draft publication, CLI wiring, collection
+writes, live snapshot freshness, physical crash/reboot testing, filing-scale
+resources, newer-filings answers and Telegram integration remain unverified or
+unimplemented. The fixed pilot remains 12 documents, 3,922 passages, 8,279 cached
+windows and 21 development questions. LangGraph/LangChain belongs to the later
+bounded monitoring experiment.
+
+**Stage 1 — software rules:** from the repository root, the focused synthetic
+checks use temporary directories, fake vectors/tokenization and fake snapshots:
+
+```bash
+PYTHONPATH=tests python3 -m unittest \
+  test_ingestion_release test_ingestion_staging \
+  test_ingestion_collection test_ingestion_lifecycle -v
+```
+
+The assistant ran these 33 checks successfully. They make no SEC, Weaviate,
+Telegram, embedding-model or paid-provider request. Independent code review
+found no reproducible blocker. This is local software evidence, not Stage 2
+retrieval quality or Stage 3 answer readiness. No Stage 3 command was run for
+this step; there is no newer-library answer harness yet. The existing pilot
+fake-provider command remains `PYTHONPATH=tests python3 -m unittest test_bot_answer test_bot_generation -v`;
+it does not validate the new release path. Stop at that later answer gate before
+running it or proposing any live generation.
+
+### Selected-release keyword search
+
+`marketlens_ingest/retrieval.py` now connects local selection to keyword
+evidence. Opening `SelectedReleaseKeywordSearch` privately copies bounded
+supplied source records and verifies the active release, staged files, vectors
+and supplied collection snapshot under the existing lifecycle lock. It keeps
+the exact verified draft in memory. Searches choose one company and optionally
+explicit source-version IDs or a filing accession, then return matching passages,
+source URLs/dates/locators and the pinned release/collection/scope identities.
+The existing keyword ranking and minimal evidence checks are reused.
+
+An open A session intentionally keeps using its verified A copy after selecting
+B or rolling back. Explicitly open a new session to follow the current
+selection. Caller input or result mutations cannot alter the private copy;
+changing the supplied encoder identity is rejected. Missing or tampered disk
+inputs prevent a new session from opening. Searches use the loaded source copy,
+so later disk changes do not silently change an existing session's evidence.
+Opening and searching do not modify release selection or source/cache files.
+
+The complete returned envelope, including release/collection/scope metadata and
+both hashes, is limited to 16,000 bytes. No matches returns empty evidence;
+invalid input raises an error. Answer permission stays false and table context
+remains unverified. There is no CLI/bot connection, period filter, automatic
+latest-filing resolution, vector ranking, collection query or generated answer
+in this bridge. The session supports the current single-draft limit of three
+source records and 5,000 windows, with at most 100 KB of flat primitive source
+metadata per record. Real capacity, latency, source support and retrieval quality
+remain unmeasured; the supplied snapshot is not live collection freshness proof.
+
+**Stage 1 — software rules:** from the repository root:
+
+```bash
+PYTHONPATH=tests python3 -m unittest \
+  test_ingestion_lifecycle test_ingestion_lexical \
+  test_ingestion_evidence test_ingestion_retrieval -v
+```
+
+The focused synthetic run passed 37/37, including 14 new bridge cases. It uses
+temporary directories, fake tokenization/vectors and fake snapshots. No SEC,
+Weaviate, model, Telegram, broad evaluation or Stage 3 request ran.
+
+### Offline selected-release hybrid search
+
+`SelectedReleaseHybridSearch` is an opt-in companion to the keyword session.
+Its opening verifies the selected release and privately retains the text and
+the exact parsed cache vectors together. Existing sessions stay on their opened
+release across selection or rollback; reopen to follow the current pointer.
+The keyword-only API and result bytes are preserved, and it retains no vectors.
+
+Each hybrid request supplies the question and an exact three-field query
+envelope: `question_sha256` (literal UTF-8 question), `encoder_sha256` (canonical
+encoder identity) and `vector` (384 finite, L2-normalized values). The bridge
+checks the identities and makes an immutable float32 vector copy before either
+search arm. This supplied-vector method performs no query encoding. These declared hashes check byte
+consistency; they do not prove a real model produced the vector or that it
+captures the question's meaning. The current tests supply synthetic vectors.
+
+Both arms use the same explicit company/source-version/accession scope.
+Keyword search takes up to 50 passages; local cosine search scores all eligible
+windows, takes the maximum per original passage, then takes up to 50 passages.
+The existing weighted reciprocal-rank fusion combines them with 0.75 keyword /
+0.25 dense weights and lexical floor 3, returning at most the requested 3–10
+passages. Those weights are ranking settings, not probabilities. Conflicts or
+invalid inputs raise errors without a silent fallback. Vector similarity still
+ranks weak candidates; it does not establish relevance or answer support.
+
+The source-linked evidence envelope includes release, collection, scope,
+question/encoder/vector hashes and ranking policy before hashing and enforcing
+the whole 16,000-byte limit. Answer permission remains false and table context
+remains unverified. Searches do not reread source/cache data or contact Weaviate.
+The existing three-record/5,000-window limits remain; retained-vector memory,
+filing-scale latency, real retrieval quality, live collection freshness, real-filing
+query encoding and answer readiness remain unverified or future work.
+
+**Stage 1 — software rules:** from the repository root:
+
+```bash
+PYTHONPATH=tests python3 -m unittest \
+  test_ingestion_lifecycle test_ingestion_dense test_ingestion_hybrid \
+  test_ingestion_retrieval test_ingestion_selected_hybrid -v
+```
+
+The focused synthetic run passed 46/46, including 14 new selected-release hybrid
+cases. A saved 3,486-byte keyword result remained byte-identical after the
+refactor. These checks do not measure semantic retrieval or answer quality.
+No live service/model, broad evaluation or Stage 3 generation ran.
+
+### Local query-encoding adapter
+
+An already opened `SelectedReleaseHybridSearch` now also offers
+`search_with_local_query(ticker, question, *, version_ids=None, accession=None,
+period=None, limit=10, max_bytes=16000)`. It uses the same supplied encoder whose
+identity was checked when the session opened. It does not construct a model.
+
+1. Check the question, company/source scope, result limit and minimum complete
+   evidence-envelope size before inference. Unsupported periods still fail.
+2. Check the encoder's pinned identity and token capacity. Tokenize the literal
+   question: it must be nonempty, valid UTF-8, at most 2,000 bytes, and fit the
+   pinned token capacity. No shortening, rewriting or truncation occurs.
+3. Call the supplied encoder's `encode_query(question)` once. Recheck identity
+   and capacity around tokenization and inference; errors propagate without a
+   model or keyword fallback.
+4. Validate the 384 finite, L2-normalized values and copy them to immutable
+   float32. Bind that vector to the literal question and pinned encoder hashes.
+5. Pass the automatic query envelope to the existing supplied-vector `search()`.
+   Ranking, source scope, provenance, whole-result byte cap and false answer
+   permission remain the same. Old sessions stay pinned until explicitly reopened.
+
+`encoding.encode_local_query()` handles steps 2–4 without saving a query cache
+or changing passage vectors. The old keyword and supplied-vector APIs remain
+available. Identity checks require a trustworthy supplied implementation; they
+do not prove model honesty or semantic relevance. The adapter repeats some
+tokenization/source checks to reuse existing safety rules; it claims no speedup
+and imposes no inference CPU/time/memory limit.
+
+**Stage 1 — software rules:** repository root, `python3`:
+
+```bash
+PYTHONPATH=tests python3 -m unittest \
+  test_ingestion_encoding test_ingestion_lifecycle test_ingestion_dense \
+  test_ingestion_hybrid test_ingestion_retrieval \
+  test_ingestion_selected_hybrid test_ingestion_query_encoding -q
+```
+
+The focused run passed 64/64, including 14 new fake-encoder cases. It checks
+automatic/manual evidence byte equality, input boundaries, pre-inference
+rejection, identity/capacity mutation, invalid vectors, scope, pinning and no
+local writes. All documents, vectors and collection snapshots are synthetic;
+temporary directories hold the release/cache fixtures. That initial adapter
+step loaded no real encoder; the separate bounded check below now covers a
+small real-encoder sample. Retrieval quality and newer-filing answer readiness
+remain unverified. Stage 2/3 have not run for this step;
+the newer-library answer-generation gate has not been reached. Telegram and
+the fixed pilot remain separate.
+
+### Supervised real-encoder query smoke check
+
+`query-smoke-check` is a separate opt-in check. It loads the verified cached
+encoder once and uses only one fictional HTML document and three fixed
+synthetic questions. In a resolved private temporary directory it encodes
+passages, verifies warm-cache reuse, builds a fake collection snapshot and
+publishes/selects a temporary release. Each question then goes through direct
+encoding plus supplied-vector search and through the text-query adapter.
+Complete result bytes must match. Five invalid requests must stop before query
+inference; source/cache/selection inputs and source-window call counts must
+stay unchanged. Answer permission remains false throughout.
+
+**Stage 1 — software rules:** repository root, `python3`, fake-only controls:
+
+```bash
+PYTHONPATH=tests python3 -m unittest \
+  test_ingestion_resources test_ingestion_encoding test_ingestion_lifecycle \
+  test_ingestion_selected_hybrid test_ingestion_query_encoding \
+  test_ingestion_query_smoke -q
+```
+
+This passed 63/63, including 11 new runner cases. The old `resource-check`
+keeps its existing defaults/schema; new smoke limits cannot exceed the caps
+below. A missing/malformed/inconsistent report or failed cleanup cannot pass.
+
+**Stage 1 — software rules and local resource measurement:** actual command:
+
+```bash
+python3 -m marketlens_ingest query-smoke-check \
+  --python evaluation/filing_corpus/local/retrieval_experiments/hybrid-dev-v1/venv/bin/python \
+  --wall-seconds 120 --cpu-seconds 60 --max-rss-mib 2048 --max-windows 16
+```
+
+The single approved run passed on 2026-12-20. It used 12 passages/windows from
+7,252 fictional HTML bytes. All three question pairs matched; exactly six
+query calls ran, all five invalid requests were rejected, warm reuse encoded
+zero windows, and all temporary files were removed.
+
+| Measurement | Observed | Limit/check |
+|---|---:|---|
+| Worker wall time | 6.390 s | 120 s supervisor deadline |
+| Worker CPU | 2.586 s | 60 s OS limit and reported CPU check |
+| Worker sampled/high-water RSS | 493 MiB | 2 GiB sampled threshold and post-run peak check |
+| Final temporary bytes | 171,252 | 10 MB live sampled threshold; final size is not peak |
+| Synthetic vector cache | 110,869 bytes | 5 MB logical limit |
+| Passage windows | 12 | At most 16 |
+| Evidence per question | 5,264 bytes | At most 16,000 |
+
+The worker also uses a 1 MB OS per-file limit and one Torch thread. RSS/disk
+sampling may miss brief spikes and is not a hard quota. Offline model settings
+and Python socket blocking cover loading and the full exercise; this is not an
+OS network sandbox. No SEC, service, Weaviate, provider or Telegram call occurs.
+Required process-memory counters were unavailable in the default sandbox, so
+the real run used approved OS-counter access without weakening limits.
+
+The small JSON report and source/command manifest are retained under ignored
+`docs/resource-checks/query-encoder-2026-12-20-v1*.json`; synthetic release/vector
+files are gone. This checks compatibility on one tiny sample. Real filing-scale
+resources, semantic retrieval quality, live collection freshness, financial
+fact/table validation and answers remain unverified. Stage 2/3 did not run.
+
+### Offline single-filing retrieval checkpoint
+
+Two separate opt-in commands now prepare a future trial on one supplied real
+primary filing: `filing-preflight` and `filing-retrieval-check`. This increment
+was verified with fake encoders and synthetic files only. The IREN 8-K filed
+on 1 December 2026 and matching metadata have since been saved locally under
+separate request approvals. Its selection file, real preflight and Stage 2
+execution remain pending; no real model has run on this filing.
+
+Preflight checks exact HTML/metadata/selection bindings, plans the complete
+draft and returns a hash-bound passage catalog without vector inference.
+Oversized inputs stop before encoding. Retrieval requires a source-review
+attestation and three questions bound to that catalog: two supported narrative
+cases with exact reference quotations and one unsupported case. It creates a
+temporary selected release from a fake collection snapshot, compares keyword
+and hybrid evidence in the same source scope, then scores reference coverage
+after all searches. Reference annotations never enter ranking or packing.
+
+The report separates ranked passage presence, packed passage retention,
+exact-quote retention and source metadata retention. Unsupported questions
+always require manual support review. Execution PASS means integrity/resource
+checks completed; retrieval quality stays `not_established` and answer
+permission stays false. No running Weaviate service or bot is connected.
+
+The initial caps remain: 1 MB each for HTML/metadata, 16 KB each for selection/
+questions, 16 complete windows, 120 s worker wall, 60 s CPU, 2 GiB sampled RSS,
+10 MB sampled logical temporary bytes, 5 MB logical vector cache and 16,000
+bytes per evidence result. Preflight may load the cached encoder/tokenizer;
+it does not perform vector inference. CPU/per-file limits use OS controls;
+RSS/disk sampling can miss spikes and excludes filesystem allocation overhead.
+Inputs and implementation hashes are checked again after the worker, and
+temporary cleanup is checked after context exit. Sources remain unchanged.
+
+**Stage 1 — software rules:** repository root, fake-only controls:
+
+```bash
+PYTHONPATH=tests python3 -m unittest \
+  test_ingestion_filing_checkpoint test_ingestion_intake test_ingestion_resources \
+  test_ingestion_query_smoke test_ingestion_selected_hybrid \
+  test_ingestion_retrieval test_ingestion_encoding -q
+```
+
+The focused run passed 72/72, including 17 new checkpoint cases. Existing
+synthetic-check defaults and retrieval/release behavior remain unchanged.
+The local walkthrough at `docs/filing-checkpoint.md` describes the required
+selection/questions schemas and future Stage 1 preflight and Stage 2 commands.
+Prepare the exact source selection and review references before Stage 2. Stage 3 has
+not been reached; financial facts/tables, source authenticity, real-filing
+resources and semantic quality remain unverified.
+
+### Selected real-input checkpoint — 20 December 2026
+
+The selected source is IREN's 1 December 2026 8-K, accession
+`0001140361-26-046374`, primary document `ef20086906_8k.htm`. The separately
+approved acquisitions used one GET each, zero retries, verified HTTPS, no
+redirects or compression, a 1,000,000-byte accepted body cap plus one probe
+byte, and 60-second per-URL/batch limits. The saved submissions JSON is 55,486
+bytes; the saved HTML is 47,550 bytes. Their local receipts retain hashes,
+source URLs, acquisition times and limits without the private User-Agent.
+
+Original bytes, receipts, attempt guards, local guides and resource reports
+remain ignored under `docs/`; the cached model and fixed pilot remain ignored
+under `evaluation/filing_corpus/local/`. They are not included in Git and must
+be retained separately when moving to another checkout. The identifying
+User-Agent is configured outside the repository in a private local file.
+
+The next proposed step is to verify the local inputs, create their exact
+`selection.json`, and run the existing bounded offline preflight. The user
+deferred that execution at this checkpoint. The filing body has not been
+reviewed or tokenized; window fit and relevance remain unknown. No real-filing
+preflight, Stage 2 retrieval, Stage 3 generation, live collection write or
+Telegram integration has occurred for the new library. Answer permission
+remains false.
+
 ## Evaluation materials
 
 - [Q&A benchmark](evaluation/qa_benchmark.jsonl): 30 questions with reference answers, citations, periods, units, and calculation rules.
