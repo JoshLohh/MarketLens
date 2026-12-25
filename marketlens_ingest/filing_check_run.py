@@ -20,7 +20,7 @@ import time
 from . import filing_checkpoint as core
 from .embeddings import _canonical
 from .lifecycle import _safe_directory
-from .query_smoke import SMOKE_LIMITS, _check_limits
+from .query_smoke import SMOKE_LIMITS
 from .resource_check import ResourceLimits, supervise
 
 
@@ -92,7 +92,7 @@ def _worker(config_path):
     if mode not in ("preflight", "retrieval"):
         raise ValueError("Invalid checkpoint mode")
     limits = ResourceLimits(**config["limits"])
-    _check_limits(limits)
+    core.check_filing_limits(limits, mode)
     resource.setrlimit(resource.RLIMIT_CPU, (limits.cpu_seconds, limits.cpu_seconds))
     resource.setrlimit(resource.RLIMIT_FSIZE, (1_000_000, 1_000_000))
     directory = config_path.parent
@@ -135,7 +135,7 @@ def _validate_resources(report, limits):
 def run_filing_checkpoint(mode, python_executable, model, artifacts, requirements, filing, metadata, selection,
                           *, questions=None, limits=SMOKE_LIMITS):
     """Read bounded originals, supervise private copies, validate results and cleanup."""
-    _check_limits(limits)
+    core.check_filing_limits(limits, mode)
     if mode not in ("preflight", "retrieval") or (mode == "retrieval") != (questions is not None):
         raise ValueError("Preflight takes no questions; retrieval requires reviewed questions")
     python_executable, model, artifacts, requirements = map(Path, (python_executable, model, artifacts, requirements))

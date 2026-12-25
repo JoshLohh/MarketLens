@@ -7,6 +7,7 @@ and their presence does not authenticate source origin or establish support.
 from __future__ import annotations
 
 from copy import deepcopy
+from dataclasses import asdict
 import hashlib
 import json
 
@@ -17,7 +18,7 @@ from .encoding import encode_draft_windows, plan_draft_encoding
 from .evidence import _PASSAGE_FIELDS, _SOURCE_FIELDS, _source
 from .intake import prepare_recent_batch
 from .lifecycle import _safe_directory, publish_release, select_release
-from .query_smoke import _CountedEncoder, _check_limits
+from .query_smoke import SMOKE_LIMITS, _CountedEncoder
 from .retrieval import SelectedReleaseHybridSearch, SelectedReleaseKeywordSearch
 from .staging import _payloads, stage_draft
 from .sec import parse_recent_submissions
@@ -26,7 +27,20 @@ from .sec import parse_recent_submissions
 INPUT_LIMITS = {"filing": 1_000_000, "metadata": 1_000_000, "selection": 16_000, "questions": 16_000}
 CATALOG_FIELDS = ("chunk_id", "source_id", "version_id", "text_sha256", "text")
 MAX_DRAFT_BYTES = 3_000_000
+FILING_MAX_WINDOWS = 19
+WINDOW_ENCODING_BATCH_SIZE = 16
 PROVENANCE = "caller_supplied_bytes; source origin and reporting period not authenticated"
+
+
+def check_filing_limits(limits, mode):
+    """Allow an explicit 19-window filing checkpoint; keep other caps fixed."""
+    if mode not in ("preflight", "retrieval"):
+        raise ValueError("Invalid checkpoint mode")
+    limits.validate()
+    ceilings = asdict(SMOKE_LIMITS)
+    ceilings["max_windows"] = FILING_MAX_WINDOWS
+    if any(value > ceilings[key] for key, value in asdict(limits).items()):
+        raise ValueError("Filing checkpoint limits exceed the approved maximums")
 
 
 def digest(payload):
@@ -109,7 +123,7 @@ def prepare_filing(inputs, encoder):
 
 def plan_filing(inputs, encoder, cache, limits):
     """Plan the complete filing; return counts on a window-budget stop, never encode."""
-    _check_limits(limits)
+    check_filing_limits(limits, "preflight")
     selection, prepared = prepare_filing(inputs, encoder)
     draft, source = prepared["draft"], prepared["records"][0][0]
     result = {"schema": "marketlens-filing-preflight-v1", "source": source,
@@ -219,6 +233,7 @@ def _checkpoint(inputs, supplied_encoder, directory, mode, limits):
     """Plan or execute one temporary release; collect all ranks before scoring."""
     if mode not in ("preflight", "retrieval") or (mode == "retrieval") != ("questions" in inputs):
         raise ValueError("Choose preflight without questions or retrieval with questions")
+    check_filing_limits(limits, mode)
     encoder = _CountedEncoder(supplied_encoder)
     cache = directory / "cache"
     cache.mkdir(mode=0o700)
@@ -234,7 +249,7 @@ def _checkpoint(inputs, supplied_encoder, directory, mode, limits):
     cases = reviewed_questions(inputs["questions"], preflight, encoder)
     draft, records = prepared["draft"], prepared["records"]
     cold = encode_draft_windows(draft, records, encoder, cache, max_new_windows=limits.max_windows,
-                                max_cache_bytes=limits.max_cache_bytes)
+                                max_cache_bytes=limits.max_cache_bytes, batch_size=WINDOW_ENCODING_BATCH_SIZE)
     warm = encode_draft_windows(draft, records, encoder, cache, max_new_windows=0,
                                 max_cache_bytes=limits.max_cache_bytes)
     library = directory / "library"
@@ -268,7 +283,9 @@ def _checkpoint(inputs, supplied_encoder, directory, mode, limits):
     for case, row in zip(cases, collected):
         for arm in row["arms"].values():
             arm["reference_coverage"] = reference_coverage(case, arm["ranked_ids"], arm["evidence"], records[0][0])
-    if before != _fingerprint(library, cache) or encoder.query_calls != 3 or encoder.window_calls != 1:
+    expected_window_calls = (preflight["windows"] + WINDOW_ENCODING_BATCH_SIZE - 1) // WINDOW_ENCODING_BATCH_SIZE
+    if (before != _fingerprint(library, cache) or encoder.query_calls != 3
+            or encoder.window_calls != expected_window_calls):
         raise ValueError("Retrieval changed inputs or encoded unexpected queries/windows")
     report.update(results=collected, release_sha256=release_id, collection_sha256=plan["collection_sha256"],
                   query_calls=encoder.query_calls, window_calls=encoder.window_calls,
@@ -412,7 +429,8 @@ def validate_report(report, inputs, mode, limits, encoder_pins):
                 ("query_calls", "window_calls", "encoded_windows", "reused_windows", "warm_encoded_windows", "cache_bytes")):
             raise ValueError("Preflight performed inference")
         return
-    if (report["query_calls"] != 3 or report["window_calls"] != 1 or report["warm_encoded_windows"] != 0
+    expected_window_calls = (preflight["windows"] + WINDOW_ENCODING_BATCH_SIZE - 1) // WINDOW_ENCODING_BATCH_SIZE
+    if (report["query_calls"] != 3 or report["window_calls"] != expected_window_calls or report["warm_encoded_windows"] != 0
             or any(report[k] != preflight["windows"] for k in ("encoded_windows", "reused_windows"))
             or not 0 < report["cache_bytes"] <= limits.max_cache_bytes):
         raise ValueError("Retrieval inference or cache counters mismatch")

@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager, redirect_stdout
 from copy import deepcopy
+from dataclasses import replace
 from io import StringIO
 import json
 import os
@@ -18,6 +19,7 @@ from marketlens_ingest.__main__ import main
 from marketlens_ingest.embeddings import _canonical
 from marketlens_ingest.evidence import _with_hash
 from marketlens_ingest.query_smoke import SMOKE_LIMITS
+from marketlens_ingest.resource_check import ResourceLimits
 from test_ingestion_query_smoke import FakeSmokeEncoder
 
 
@@ -72,12 +74,12 @@ class FilingCheckpointTests(unittest.TestCase):
                                "worker_high_water_rss_bytes": 1_000_000, "torch_threads": [1, 1]}
         return report
 
-    def validate(self, report, inputs=None):
-        runner._validate_resources(report, SMOKE_LIMITS)
+    def validate(self, report, inputs=None, *, limits=SMOKE_LIMITS):
+        runner._validate_resources(report, limits)
         core.validate_report(report, inputs or (self.inputs if report["mode"] == "preflight" else self.full_inputs),
-                             report["mode"], SMOKE_LIMITS, runner._encoder_pins(self.artifacts, self.requirements))
+                             report["mode"], limits, runner._encoder_pins(self.artifacts, self.requirements))
 
-    def parent(self, report, *, mode="retrieval", callback=None, worker_status="PASS"):
+    def parent(self, report, *, mode="retrieval", callback=None, worker_status="PASS", limits=SMOKE_LIMITS):
         def supervised(command, directory, limits):
             self.assertEqual(command[1:4], ["-m", "marketlens_ingest.filing_check_run", "--worker"])
             if report is not None:
@@ -87,7 +89,7 @@ class FilingCheckpointTests(unittest.TestCase):
         with patch.object(runner, "supervise", side_effect=supervised):
             return runner.run_filing_checkpoint(mode, Path(sys.executable), self.model, self.artifacts, self.requirements,
                 self.paths["filing"], self.paths["metadata"], self.paths["selection"],
-                questions=self.paths["questions"] if mode == "retrieval" else None)
+                questions=self.paths["questions"] if mode == "retrieval" else None, limits=limits)
 
     def test_preflight_has_no_vector_inference_and_is_stable_across_modes(self):
         with patch.object(self.encoder, "encode_ids", side_effect=AssertionError("inference forbidden")), \
@@ -111,6 +113,139 @@ class FilingCheckpointTests(unittest.TestCase):
         self.assertGreater(report["preflight"]["windows"], 16)
         self.assertEqual(report["preflight"]["catalog"], [])
         self.validate(report)
+
+    def test_retrieval_batch_boundaries_reuse_and_identity_with_fake_vectors(self):
+        original_tokens = self.encoder.tokens
+        original_encode = self.encoder.encode_ids
+        passages = [entry["text"] for entry in self.preflight["preflight"]["catalog"]]
+        for windows, sizes, batches in ((16, (384, 384, 448), [16]),
+                                        (17, (384, 448, 448), [16, 1]),
+                                        (19, (448, 448, 512), [16, 3])):
+            with self.subTest(windows=windows):
+                lengths = dict(zip(passages, sizes))
+                def tokens(text):
+                    return list(range(lengths[text])) if text in lengths else original_tokens(text)
+                limits = replace(SMOKE_LIMITS, max_windows=19)
+                with patch.object(self.encoder, "tokens", side_effect=tokens), \
+                        patch.object(self.encoder, "encode_ids", wraps=original_encode) as encoded:
+                    with patch.object(self.encoder, "encode_query", side_effect=AssertionError("preflight inference forbidden")):
+                        planned = self.exercise("preflight", limits=limits)
+                    encoded.assert_not_called()
+                    cases = deepcopy(self.cases)
+                    cases["preflight_sha256"] = planned["preflight"]["preflight_sha256"]
+                    inputs = {**self.inputs, "questions": _canonical(cases)}
+                    actual = self.exercise("retrieval", inputs=inputs, limits=limits)
+                self.validate(planned, limits=limits)
+                self.validate(actual, inputs, limits=limits)
+                self.assertEqual(actual["preflight"], planned["preflight"])
+                self.assertEqual(actual["preflight"]["windows"], windows)
+                self.assertEqual([len(call.args[0]) for call in encoded.call_args_list], batches + [1, 1, 1])
+                self.assertEqual(actual["window_calls"], len(batches))
+                self.assertEqual(actual["query_calls"], 3)
+                self.assertEqual(actual["encoded_windows"], windows)
+                self.assertEqual(actual["reused_windows"], windows)
+                self.assertEqual(actual["warm_encoded_windows"], 0)
+                self.assertEqual(sum(len(row["arms"]) for row in actual["results"]), 6)
+                self.assertTrue(all(row["support_review"] == "manual_review_required" for row in actual["results"]))
+                self.assertTrue(all(arm["reference_coverage"] is None for arm in actual["results"][2]["arms"].values()))
+                self.paths["questions"].write_bytes(inputs["questions"])
+                result = self.parent(actual, limits=limits)
+                self.assertEqual(result["status"], "PASS")
+                self.assertIs(result["answer_permitted"], False)
+                self.assertTrue(result["originals_unchanged"] and result["temporary_files_removed"])
+                if windows == 19:
+                    for wrong_count in (1, 3):
+                        bad = deepcopy(actual)
+                        bad["window_calls"] = wrong_count
+                        with self.assertRaises(ValueError):
+                            self.validate(bad, inputs, limits=limits)
+                        self.assertEqual(self.parent(bad, limits=limits)["stop_reason"], "invalid_checkpoint_report")
+
+    def test_twenty_window_retrieval_stops_before_any_inference(self):
+        passages = [entry["text"] for entry in self.preflight["preflight"]["catalog"]]
+        lengths = dict(zip(passages, (512, 448, 512)))
+        limits = replace(SMOKE_LIMITS, max_windows=19)
+        with patch.object(self.encoder, "tokens", side_effect=lambda text: list(range(lengths[text]))), \
+                patch.object(self.encoder, "encode_ids", side_effect=AssertionError("inference forbidden")), \
+                patch.object(self.encoder, "encode_query", side_effect=AssertionError("inference forbidden")):
+            report = self.exercise("retrieval", limits=limits)
+        self.validate(report, limits=limits)
+        self.assertEqual(report["status"], "FAIL")
+        self.assertEqual(report["stop_reason"], "window_limit")
+        self.assertEqual(report["preflight"]["windows"], 20)
+        self.assertEqual(report["preflight"]["catalog"], [])
+        self.assertEqual(report["window_calls"], 0)
+        self.assertEqual(report["query_calls"], 0)
+
+    def test_explicit_nineteen_window_preflight_boundary_without_inference(self):
+        for windows, maximum, expected in ((19, 19, "PASS"), (19, 16, "FAIL"), (20, 19, "FAIL")):
+            with self.subTest(windows=windows, maximum=maximum):
+                counts = {"revenue": 448 if windows == 19 else 512,
+                          "operations": 448, "capacity": 512}
+                def tokens(text):
+                    matches = [count for marker, count in counts.items() if marker in text]
+                    self.assertEqual(len(matches), 1)
+                    return list(range(matches[0]))
+                limits = replace(SMOKE_LIMITS, max_windows=maximum)
+                with patch.object(self.encoder, "tokens", side_effect=tokens), \
+                        patch.object(self.encoder, "encode_ids", side_effect=AssertionError("inference forbidden")), \
+                        patch.object(self.encoder, "encode_query", side_effect=AssertionError("inference forbidden")):
+                    report = self.exercise("preflight", limits=limits)
+                self.validate(report, limits=limits)
+                self.assertEqual(report["status"], expected)
+                self.assertEqual(report["preflight"]["windows"], windows)
+                self.assertEqual(report["preflight"]["passages"], 3)
+                self.assertEqual(report["preflight"]["eligible"], expected == "PASS")
+                self.assertEqual(report["stop_reason"], None if expected == "PASS" else "window_limit")
+                self.assertEqual(len(report["preflight"]["catalog"]), 3 if expected == "PASS" else 0)
+                self.assertTrue(all(report[key] == 0 for key in
+                                    ("query_calls", "window_calls", "encoded_windows", "reused_windows",
+                                     "warm_encoded_windows", "cache_bytes")))
+                result = self.parent(report, mode="preflight", limits=limits)
+                self.assertEqual(result["status"], expected)
+                self.assertTrue(result["originals_unchanged"] and result["temporary_files_removed"])
+                self.assertIs(result["answer_permitted"], False)
+                self.assertIs(report["preflight"]["answer_permitted"], False)
+
+    def test_only_filing_window_ceiling_can_increase_through_all_entry_points(self):
+        allowed = replace(SMOKE_LIMITS, max_windows=19)
+        rejected = []
+        for mode in ("preflight", "retrieval"):
+            core.check_filing_limits(allowed, mode)
+            for key, value in (("max_windows", 20), ("max_windows", True),
+                               ("wall_seconds", 121), ("cpu_seconds", 61),
+                               ("max_rss_bytes", 2 * 1024 ** 3 + 1), ("max_temporary_bytes", 10_000_001),
+                               ("max_cache_bytes", 5_000_001)):
+                rejected.append((mode, replace(allowed, **{key: value})))
+        for index, (mode, limits) in enumerate(rejected):
+            with self.subTest(mode=mode, limits=limits):
+                directory = self.root / ("rejected-" + str(index))
+                directory.mkdir(mode=0o700)
+                config = {"mode": mode, "limits": runner.asdict(limits), "model": str(self.model),
+                          "artifacts": str(self.artifacts), "requirements": str(self.requirements)}
+                config_path = directory / "config.json"
+                config_path.write_bytes(_canonical(config))
+                before = set(directory.iterdir())
+                with patch.object(runner, "supervise") as supervised, \
+                        patch.object(core, "prepare_filing") as prepared, \
+                        patch.object(runner.resource, "setrlimit") as caps, \
+                        patch("marketlens_ingest.hybrid._fusion_module") as loaded:
+                    with self.assertRaises(ValueError):
+                        core.checkpoint(self.inputs if mode == "preflight" else self.full_inputs,
+                                        self.encoder, directory, mode, limits)
+                    with self.assertRaises(ValueError):
+                        runner.run_filing_checkpoint(mode, Path(sys.executable), self.model,
+                            self.artifacts, self.requirements, self.paths["filing"], self.paths["metadata"],
+                            self.paths["selection"],
+                            questions=self.paths["questions"] if mode == "retrieval" else None, limits=limits)
+                    with self.assertRaises(ValueError):
+                        runner._worker(config_path)
+                    supervised.assert_not_called()
+                    prepared.assert_not_called()
+                    caps.assert_not_called()
+                    loaded.assert_not_called()
+                self.assertEqual(set(directory.iterdir()), before)
+        self.assertEqual(SMOKE_LIMITS.max_windows, 16)
 
     def test_bad_case_bindings_or_quotes_stop_before_encoding(self):
         variants = [None]
@@ -248,10 +383,9 @@ class FilingCheckpointTests(unittest.TestCase):
             runner.read_input(self.paths["filing"], 1_000_000)
 
     def test_limit_widening_invalid_modes_and_changed_code_cannot_pass(self):
-        from marketlens_ingest.resource_check import ResourceLimits
         with patch.object(runner, "supervise") as supervised:
             for mode, questions, limits in (("invalid", None, SMOKE_LIMITS), ("retrieval", None, SMOKE_LIMITS),
-                                            ("preflight", None, ResourceLimits(max_windows=17))):
+                                            ("preflight", None, ResourceLimits(max_windows=20))):
                 with self.assertRaises(ValueError):
                     runner.run_filing_checkpoint(mode, Path(sys.executable), self.model, self.artifacts, self.requirements,
                         self.paths["filing"], self.paths["metadata"], self.paths["selection"], questions=questions, limits=limits)
@@ -293,7 +427,8 @@ class FilingCheckpointTests(unittest.TestCase):
     def test_worker_applies_limits_and_full_offline_guard_with_fake_model(self):
         directory = self.root / "worker"; directory.mkdir(mode=0o700)
         for name, payload in self.inputs.items(): (directory / (name + ".input")).write_bytes(payload)
-        config = {"mode": "preflight", "limits": runner.asdict(SMOKE_LIMITS), "model": str(self.model),
+        limits = replace(SMOKE_LIMITS, max_windows=19)
+        config = {"mode": "preflight", "limits": runner.asdict(limits), "model": str(self.model),
                   "artifacts": str(self.artifacts), "requirements": str(self.requirements),
                   "input_sha256": {k: core.digest(v) for k, v in self.inputs.items()}}
         config_path = directory / "config.json"; config_path.write_bytes(_canonical(config))
@@ -314,7 +449,7 @@ class FilingCheckpointTests(unittest.TestCase):
             runner._worker(config_path)
         self.assertEqual(caps.call_args_list[0].args, (runner.resource.RLIMIT_CPU, (60, 60)))
         self.assertEqual(caps.call_args_list[1].args, (runner.resource.RLIMIT_FSIZE, (1_000_000, 1_000_000)))
-        self.validate(core.json_object((directory / "result.json").read_bytes()))
+        self.validate(core.json_object((directory / "result.json").read_bytes()), limits=limits)
 
     def test_cli_is_explicit_and_existing_commands_keep_defaults(self):
         arguments = ["--filing", "filing.htm", "--metadata", "metadata.json", "--selection", "selection.json"]
@@ -324,6 +459,10 @@ class FilingCheckpointTests(unittest.TestCase):
                 self.assertEqual(main([command, *arguments, *extra]), 0)
             self.assertEqual(run.call_args.args[0], mode)
             self.assertEqual(run.call_args.kwargs["limits"].max_windows, 16)
+            with patch.object(runner, "run_filing_checkpoint", return_value={"status": "PASS"}) as run, redirect_stdout(StringIO()):
+                self.assertEqual(main([command, *arguments, *extra, "--max-windows", "19"]), 0)
+            self.assertEqual(run.call_args.args[0], mode)
+            self.assertEqual(run.call_args.kwargs["limits"].max_windows, 19)
         for command, target, windows in (("resource-check", "marketlens_ingest.resource_check.run_resource_check", 64),
                                           ("query-smoke-check", "marketlens_ingest.query_smoke.run_query_smoke", 16)):
             with patch(target, return_value={"status": "PASS"}) as run, redirect_stdout(StringIO()): main([command])

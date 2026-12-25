@@ -141,8 +141,13 @@ not a filesystem quota. Combined-draft publication, CLI wiring, collection
 writes, live snapshot freshness, physical crash/reboot testing, filing-scale
 resources, newer-filings answers and Telegram integration remain unverified or
 unimplemented. The fixed pilot remains 12 documents, 3,922 passages, 8,279 cached
-windows and 21 development questions. LangGraph/LangChain belongs to the later
-bounded monitoring experiment.
+windows and 21 development questions. Complete the newer-filing path and make
+a separately verified release available through bot retrieval before the
+bounded LangGraph/LangChain milestone for on-demand routing, evidence checks,
+answer/calculation selection and citation validation. This is a deliberate
+learning and portfolio objective as well as a product milestone. The current
+bot remains a direct one-pass flow; neither framework is integrated yet.
+Monitoring and alerts remain a separate later workflow.
 
 **Stage 1 — software rules:** from the repository root, the focused synthetic
 checks use temporary directories, fake vectors/tokenization and fake snapshots:

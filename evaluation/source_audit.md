@@ -99,7 +99,7 @@ No issue blocks saving this bounded audit. These gates remain UNKNOWN for downst
 - **Structured calculations:** Preserve typed numbers/units and source rows; calculate with ordinary deterministic code.
 - **Harnesses:** These files define inputs, grading references and scoring. A runnable answerer/retriever harness is a later slice; present checks validate data integrity only.
 - **Agents:** Bounded researchers, one integrating writer, fresh falsification reviewer. Agreement is evidence to check, not proof.
-- **LangGraph/LangChain:** Possible tools for state, routing and retrieval after pipeline needs are known.
+- **LangGraph/LangChain:** This earlier audit treated the frameworks as possible tools after pipeline needs were known. Project direction updated 2026-12-21: use a bounded LangGraph/LangChain flow in the first on-demand Q&A milestone as a product and learning/portfolio objective. This is planned, not implemented; source monitoring remains later.
 - **MCP:** A possible interface to retrieval/calculation tools. It does not fix missing history, versions or usage rights.
 - **Forecasting:** More horizons add labeling and leakage requirements; correlated cases do not create independent statistical evidence.
 

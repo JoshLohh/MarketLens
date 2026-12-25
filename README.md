@@ -14,9 +14,10 @@ local calculations, cited excerpts and optional AI explanations.
 
 | Available now | In development | Planned later |
 |---|---|---|
-| Private Telegram Q&A over the pilot filings | A separate library for newer filings, with verified release selection and keyword/hybrid retrieval | More companies, source monitoring and alerts, then experimental forecasting |
+| Private Telegram Q&A over the pilot filings | A bounded LangChain/LangGraph orchestrator for on-demand Q&A, plus a separate library for newer filings | Source monitoring and alerts, more companies, then experimental forecasting |
 
-The newer-filings library is being checked offline and is not connected to
+The planned LangChain/LangGraph orchestrator is not yet connected to the bot.
+The newer-filings library is being checked offline and is also not connected to
 Telegram. The bot's current coverage is limited to its loaded pilot filings;
 it does not automatically include the latest filings. Answer quality has been
 evaluated on a small development set, so review the cited sources.
@@ -59,9 +60,11 @@ for the configuration and boundaries.
 
 ## Roadmap
 
-1. Extend cited filing Q&A to newer filings and more companies.
-2. Add source monitoring and deduplicated alerts.
-3. Explore forecasting after source and chronological evaluation gates are met.
+1. Complete the bounded newer-filing work and connect a separately verified
+   release to bot retrieval, preserving the fixed pilot snapshot.
+2. Integrate a bounded LangChain/LangGraph orchestrator into on-demand cited Q&A.
+3. Add source monitoring, deduplicated alerts and broader company coverage.
+4. Explore forecasting after source and chronological evaluation gates are met.
 
 Forecasting remains future work. Any forecast will need its horizon, evidence,
 assumptions, uncertainty and information cutoff.
